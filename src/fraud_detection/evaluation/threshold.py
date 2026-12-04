@@ -36,12 +36,27 @@ def expected_cost(
     return float(fraud_costs(amounts, min_fraud_cost)[missed].sum() + flagged.sum() * review_cost)
 
 
-def candidate_thresholds(scores: np.ndarray, max_candidates: int = 1000) -> np.ndarray:
-    """Distinct score quantiles to try, plus one value above every score ("flag nothing")."""
+def _flag_counts(
+    y_true: np.ndarray, scores: np.ndarray, weights: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluate every distinct score as a threshold in one pass.
+
+    Returns the distinct scores in descending order and, for a threshold at each of them,
+    the number of flagged transactions, flagged frauds and sum of ``weights`` over flagged
+    frauds. Checking every distinct score (rather than a grid of quantiles) matters because
+    fraud sits in the top few dozen scores, where a coarse grid has only one or two options.
+    """
+    y_true = np.asarray(y_true)
     scores = np.asarray(scores, dtype=float)
-    quantiles = np.quantile(scores, np.linspace(0, 1, max_candidates))
-    above_all = np.nextafter(scores.max(), np.inf)
-    return np.unique(np.append(quantiles, above_all))
+    order = np.argsort(-scores, kind="mergesort")
+    sorted_scores = scores[order]
+    is_fraud = (y_true[order] == 1).astype(float)
+    # Last index of each run of equal scores: a threshold at that score flags the whole run.
+    run_ends = np.flatnonzero(np.append(np.diff(sorted_scores) != 0, True))
+    flagged = run_ends + 1
+    frauds = np.cumsum(is_fraud)[run_ends]
+    weighted = np.cumsum(is_fraud * np.asarray(weights, dtype=float)[order])[run_ends]
+    return sorted_scores[run_ends], flagged, frauds, weighted
 
 
 def choose_cost_optimal_threshold(
@@ -51,34 +66,39 @@ def choose_cost_optimal_threshold(
     review_cost: float,
     min_fraud_cost: float,
 ) -> tuple[float, float]:
-    """Return the threshold with the lowest expected cost, and that cost."""
-    best_threshold, best_cost = np.inf, np.inf
-    for threshold in candidate_thresholds(scores):
-        cost = expected_cost(y_true, scores, amounts, threshold, review_cost, min_fraud_cost)
-        if cost < best_cost:
-            best_threshold, best_cost = float(threshold), cost
-    return best_threshold, best_cost
+    """Return the threshold with the lowest expected cost, and that cost.
+
+    Every distinct score is tried, plus a threshold above all scores ("flag nothing").
+    Ties go to the higher threshold, which raises fewer alerts.
+    """
+    y_true = np.asarray(y_true)
+    scores = np.asarray(scores, dtype=float)
+    fraud_cost = fraud_costs(amounts, min_fraud_cost)
+    total_fraud_cost = float(fraud_cost[y_true == 1].sum())
+
+    thresholds, flagged, _, caught = _flag_counts(y_true, scores, fraud_cost)
+    costs = total_fraud_cost - caught + flagged * review_cost
+
+    best = int(np.argmin(costs))  # first minimum = highest threshold among ties
+    if total_fraud_cost <= costs[best]:
+        return float(np.nextafter(scores.max(), np.inf)), total_fraud_cost
+    return float(thresholds[best]), float(costs[best])
 
 
 def choose_block_threshold(
     y_true: np.ndarray, scores: np.ndarray, review_threshold: float, precision_target: float
 ) -> float:
-    """Lowest threshold above the review threshold whose alerts reach the precision target.
+    """Lowest threshold at or above the review threshold whose alerts reach the precision target.
 
     Returns infinity when no threshold reaches the target, meaning nothing is blocked
     automatically and every alert goes to an analyst.
     """
-    y_true = np.asarray(y_true)
-    scores = np.asarray(scores)
-    for threshold in candidate_thresholds(scores):
-        if threshold < review_threshold:
-            continue
-        flagged = scores >= threshold
-        if flagged.sum() == 0:
-            break
-        if y_true[flagged].mean() >= precision_target:
-            return float(threshold)
-    return float("inf")
+    thresholds, flagged, frauds, _ = _flag_counts(y_true, scores, np.zeros(len(scores)))
+    meets = (thresholds >= review_threshold) & (frauds / flagged >= precision_target)
+    if not meets.any():
+        return float("inf")
+    # Thresholds are descending, so the last one that qualifies is the lowest.
+    return float(thresholds[np.flatnonzero(meets)[-1]])
 
 
 @dataclass(frozen=True)

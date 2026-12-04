@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Review and block thresholds are now searched over every distinct validation score instead of 1,000 quantiles, which could not express the cost optimum and made results depend on the machine (ADR 0011)
+
+### Changed
+- README results refreshed on the full dataset with exact thresholds and the wider SVM grid; XGBoost and SVM costs are higher than in 0.2.0, see the findings
+
 ## [0.2.0] - 2026-11-19
 
 ### Added

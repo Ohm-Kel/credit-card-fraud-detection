@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-17
+- Amended by: [ADR 0011](0011-exact-thresholds.md) (exact threshold search)
 
 ## Context
 

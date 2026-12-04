@@ -162,19 +162,23 @@ Held-out test set: the last 20% of transactions in time (56,962 transactions, 75
 
 | Model | Val PR-AUC | Test PR-AUC | Test ROC-AUC | Recall | Precision | Alerts | Fraud amount caught | Cost | Saving vs no model |
 |---|---|---|---|---|---|---|---|---|---|
-| XGBoost | 0.778 | **0.795** | 0.978 | 0.760 | 0.781 | 73 | 65.9% | 3,061 | 62.2% |
-| Keras MLP | 0.750 | **0.795** | 0.971 | **0.773** | 0.817 | 71 | 65.9% | 3,041 | 62.4% |
-| RBF SVM (tuned, C=10, gamma=0.001) | 0.759 | 0.791 | 0.938 | 0.760 | 0.770 | 74 | **68.9%** | **2,839** | **64.9%** |
-| Logistic regression | 0.753 | 0.747 | 0.981 | 0.693 | **0.812** | 64 | 61.1% | 3,401 | 57.9% |
+| XGBoost | 0.781 | **0.805** | 0.976 | 0.840 | 0.207 | 305 | **69.5%** | 3,924 | 51.5% |
+| Keras MLP | 0.750 | 0.795 | 0.971 | 0.693 | 0.881 | 59 | 61.4% | **3,357** | **58.5%** |
+| RBF SVM (tuned, C=10, gamma=0.0001) | 0.765 | 0.794 | 0.958 | **0.853** | 0.328 | 195 | 69.3% | 3,374 | 58.3% |
+| Logistic regression | 0.753 | 0.747 | **0.981** | 0.640 | **0.960** | 50 | 60.3% | 3,411 | 57.8% |
+
+Cost without a model: 8,088 (every fraud missed).
 
 **Findings**
 
-- XGBoost and the Keras network tie on ranking quality (PR-AUC 0.795); the network has the best recall with fewer alerts, and the tuned SVM has the lowest business cost at its chosen threshold. Better overall ranking does not guarantee lower cost at a single operating point, and with 75 test frauds the gap between them is within noise.
-- **SVM fix ([ADR 0005](docs/adr/0005-svm-imbalance.md)).** The first SVM scored 0.975 ROC-AUC but only 0.206 PR-AUC, with 469 alerts at 11.9% precision. Class imbalance was corrected twice (undersampling plus balanced class weights) and `C` and `gamma` were untuned. Removing the class weights and tuning on validation PR-AUC raised test PR-AUC to 0.791, cut alerts to 74 and lowered cost from 4,746 to 2,839.
-- This is why PR-AUC is the headline metric: ROC-AUC barely moved between the broken and fixed SVM, because it is diluted by tens of thousands of easy true negatives.
+- **Ranking:** XGBoost has the best test PR-AUC (0.805), followed by the Keras network (0.795) and the SVM (0.794). With 75 test frauds these gaps are within noise.
+- **Thresholds ([ADR 0011](docs/adr/0011-exact-thresholds.md)).** Thresholds were previously chosen from 1,000 score quantiles, which near the top of the ranking could only flag about 1, 58, 115, ... validation transactions. Small score differences between machines flipped XGBoost between 73 and 323 test alerts with no other change. The search is now exact over every distinct score, which changed the published costs.
+- **A few frauds set the threshold.** On validation, two frauds of 723 and 481 rank 222nd and 260th for XGBoost; catching them outweighs the extra reviews, so its cost-optimal threshold drops to 260 validation alerts (305 on test). The SVM does the same for the 723 fraud. Neither pays off on the test period, so these two models now cost more than the Keras network and logistic regression, whose thresholds stay high. With 57 validation frauds, one or two transactions can move the threshold; bagging the threshold over bootstrap resamples did not change this (see the ADR).
+- **Best operating point:** the Keras network has the lowest cost (3,357) at 59 alerts and 88% precision, almost all of which are blocked automatically. Logistic regression blocks 50 transactions at 96% precision.
+- **SVM grid:** the wider grid chose gamma=0.0001, again at the edge of the grid, with a slightly better validation PR-AUC (0.765 against 0.759).
+- **SVM fix ([ADR 0005](docs/adr/0005-svm-imbalance.md)).** The first SVM scored 0.975 ROC-AUC but only 0.206 PR-AUC, with 469 alerts at 11.9% precision, because class imbalance was corrected twice and `C` and `gamma` were untuned. Removing the class weights and tuning on validation PR-AUC raised its test PR-AUC to 0.791. This is why PR-AUC is the headline metric: ROC-AUC barely moved, diluted by tens of thousands of easy true negatives.
 - **Keras network ([ADR 0006](docs/adr/0006-keras-mlp.md)).** Early stopping ended training after 14 epochs. Its holdout PR-AUC (0.886, the end of the training period) was well above its validation PR-AUC (0.750, a later period): fraud patterns shift over time and there are few frauds per period, which is why an untouched, later validation set is kept for thresholds.
-- The best SVM setting sits at the edge of the search grid, so a wider grid may improve it further.
-- Logistic regression and XGBoost gave identical results across runs, confirming the pipeline is reproducible with a fixed seed.
+- Two consecutive runs gave identical results for every model, so the pipeline is reproducible with a fixed seed.
 - With 75 test frauds, one fraud is worth about 1.3 points of recall.
 - Fraud is unevenly spread over time (360 / 57 / 75 frauds across train / validation / test), which a random split would hide.
 - The data contains 1,081 duplicated rows, kept for now; whether they are genuine repeat transactions is an open question.
@@ -221,7 +225,9 @@ Because V1 to V28 are anonymised PCA components, the explanations show which com
 
 - [x] Phase 1: validated, reproducible training pipeline with cost-based thresholds
 - [x] Investigate and fix the SVM (single imbalance correction, tuned C and gamma)
-- [x] Widen the SVM search grid (best setting was at the edge); results table to be refreshed on the full dataset
+- [x] Widen the SVM search grid (results refreshed; the best gamma is again at the edge)
+- [x] Exact threshold search (ADR 0011)
+- [ ] Make thresholds less sensitive to a few validation frauds (longer validation period or an alert budget set with the business)
 - [x] Keras neural network and model comparison
 - [x] SHAP explanations (global and per transaction)
 - [x] MLflow experiment tracking

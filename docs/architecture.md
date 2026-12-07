@@ -82,7 +82,8 @@ review_threshold <= score < block_threshold  -> manual review
 score < review_threshold                     -> approve
 ```
 
-- The review threshold minimises expected cost on the validation set.
+- The review threshold minimises expected cost on the validation set, searched over every
+  distinct score ([ADR 0011](adr/0011-exact-thresholds.md)).
 - The block threshold is the lowest threshold whose alerts reach the precision target
   (90% by default). If none does, nothing is blocked automatically.
 
@@ -107,3 +108,4 @@ score < review_threshold                     -> approve
 - [ADR 0008: FastAPI scoring service](adr/0008-scoring-api.md)
 - [ADR 0009: Prediction logging and drift monitoring](adr/0009-monitoring.md)
 - [ADR 0010: MLflow experiment tracking](adr/0010-mlflow-tracking.md)
+- [ADR 0011: Exact threshold search](adr/0011-exact-thresholds.md)
